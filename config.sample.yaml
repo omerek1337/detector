@@ -1,0 +1,57 @@
+capture:
+  interface: veth_r2r1
+  snaplen: 65535
+  bpf: "ip"
+  prometheus_addr: ":9102"
+analysis:
+  max_packets_per_flow: 40
+  max_duration_per_flow: 30s
+  flow_expiry: 60s
+  global_threshold_suspicious: 2.0
+  global_threshold_likely: 3.5
+  profile: "dataset"
+weights:
+  ttl_initial_guess: 1.0
+  ttl_stability: 0.6
+  mss_low: 0.8
+  mss_instability: 0.6
+  mtu_blackhole_symptoms: 0.7
+  ip_fragmentation_rate: 0.7
+  synack_rtt_high: 0.9
+  synack_rtt_jitter: 0.7
+  tcp_options_fingerprint_rare: 1.2
+  path_asymmetry_hint: 0.6
+  udp_tunnel_candidate: 1.2
+  openvpn_udp_signature_hit: 2.5
+  known_quic_exclusion: -1.0
+threshold:
+  hop_estimate: 15
+  ttl_delta: 10
+  mss_low: 1200
+  mss_delta: 200
+  rtt_ms: 120
+  rtt_jitter_ms: 50
+  fragment_rate: 0.2
+  mtu_blackhole_count: 1
+  udp_duration_seconds: 20
+  udp_small_packet_size: 160
+  udp_regularity_score: 0.7
+  udp_small_packet_ratio: 0.6
+  udp_keepalive_min: 3
+  asymmetry_ms: 80
+fingerprints:
+  rare:
+    - "mss1460,sack,ts,ws64"
+    - "mss1200,sack,ts,ws32,ecn"
+  allowlist:
+    - "mss1460,sack,ts,ws128"
+output:
+  log_path: "results.jsonl"
+  min_score: 0.5
+probing:
+  enabled: false
+  rate_per_min: 10
+  timeout: 800ms
+  max_per_target: 2
+minimal_dpi: true
+minimal_dpi_openvpn: true
