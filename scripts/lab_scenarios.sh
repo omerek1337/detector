@@ -37,7 +37,7 @@ openvpn_udp() {
   if ! command -v openvpn >/dev/null 2>&1; then
     echo "[openvpn] openvpn not found, skipping"
     return
-  }
+  fi
   echo "[openvpn] setting up static-key tunnel"
   local key=/tmp/ovpn_static.key
   openvpn --genkey --secret "$key"
