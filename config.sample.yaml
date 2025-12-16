@@ -21,7 +21,7 @@ weights:
   synack_rtt_jitter: 0.7
   tcp_options_fingerprint_rare: 1.2
   path_asymmetry_hint: 0.6
-  udp_tunnel_candidate: 1.2
+  udp_tunnel_candidate: 3.0
   openvpn_udp_signature_hit: 2.5
   known_quic_exclusion: -1.0
 threshold:
@@ -47,7 +47,7 @@ fingerprints:
     - "mss1460,sack,ts,ws128"
 output:
   log_path: "results.jsonl"
-  min_score: 0.5
+  min_score: 0
 probing:
   enabled: false
   rate_per_min: 10

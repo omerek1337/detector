@@ -1,7 +1,7 @@
-VPN / Tunnel Detector (L3/L4 Heuristics)
+VPN / Tunnel Detector (L3/L4 heuristics)
 ========================================
 
-Исследовательский прототип для обнаружения VPN/туннелей по признакам среды передачи (TTL, MSS/MTU, фрагментация, RTT/джиттер, TCP options, UDP-профиль). Поддерживает оффлайн анализ PCAP и live-capture на одном Linux-хосте (network namespaces лаборатории). Минимальный DPI подключаем только опционально.
+Сенсор на Go для обнаружения VPN/туннелей по транспортным признакам (TTL, MSS/MTU, фрагментация, RTT/джиттер, TCP options, UDP-профиль). Работает оффлайн по PCAP и в live-режиме, отдаёт метрики Prometheus. В репо есть лаборатория на network namespaces и Docker-окружение.
 
 ## Архитектура
 ```
@@ -81,7 +81,7 @@ weights:
   synack_rtt_jitter: 0.7
   tcp_options_fingerprint_rare: 1.2
   path_asymmetry_hint: 0.6
-  udp_tunnel_candidate: 1.2
+  udp_tunnel_candidate: 3.0
   openvpn_udp_signature_hit: 2.5
   known_quic_exclusion: -1.0
 threshold:
@@ -107,118 +107,45 @@ fingerprints:
     - "mss1460,sack,ts,ws128"
 output:
   log_path: "results.jsonl"
-  min_score: 0.5
-probing:
-  enabled: false           # включайте только в lab
-  rate_per_min: 10
-  timeout: 800ms
-  max_per_target: 2
-minimal_dpi: false
-minimal_dpi_openvpn: false
+minimal_dpi: true
+minimal_dpi_openvpn: true
 ```
-
-## Установка и сборка
-```bash
-go build ./cmd/vpn-detector
-```
-Бинарь `vpn-detector` появится в корне (или в `./cmd/vpn-detector` при указании `-o`).
 
 ## CLI
-- `vpn-detector analyze --pcap path.pcap --out results.jsonl --config config.yaml`
-  - Оффлайн PCAP -> JSONL verdicts (по flow).
-- `vpn-detector live --iface veth_r2r1 --bpf 'ip' --out live.jsonl --config config.yaml`
-  - Live capture через libpcap, пишет JSONL и отдаёт метрики на `/metrics`.
-- `vpn-detector eval --dataset testdata/dataset.jsonl --config config.yaml`
-  - Dataset JSONL (`{"label":"vpn|nonvpn|tunnel","pcap":"path.pcap"}`) -> confusion matrix, accuracy/precision/recall/F1 (`--json` для машинного вывода).
-- `vpn-detector pcap summary --pcap file.pcap --config config.yaml`
-  - Быстрая диагностика PCAP: распределение протоколов, топ портов, длительные UDP flow, число tunnel-like кандидатов, топ UDP flow по длительности.
+- PCAP оффлайн: `vpn-detector analyze --pcap pcaps/file.pcap --config config.sample.yaml --out results.jsonl`
+- Live: `sudo vpn-detector live --config config.sample.yaml --iface veth_r2r1 --bpf 'ip' --out live.jsonl`
+  - Метрики: `curl http://127.0.0.1:9102/metrics`
+- Dataset eval: `vpn-detector eval --dataset testdata/dataset.jsonl --config config.sample.yaml --json`
+- Быстрый pcap summary: `vpn-detector pcap summary --pcap pcaps/file.pcap --config config.sample.yaml`
 
-### Метрики (Prometheus)
-- `checks_total{verdict=...}`
-- `vpn_detector_flows_total{proto=...}`
-- `vpn_detector_udp_tunnel_candidates_total`
-- `vpn_detector_openvpn_signature_hits_total`
-- `vpn_detector_signals_total{name=...}`
-- `vpn_detector_score_hist_bucket`
-- `vpn_detector_errors_total{stage=...}`
-Слушаются на `capture.prometheus_addr`, эндпоинт `/metrics`.
+## Лаборатория (network namespaces)
+Топология: `ns_client -> ns_r1(sensor) -> ns_r2 -> ns_inet/ns_vpn`, в `ns_inet` крутится `python3 -m http.server 8080`.
+- Поднять: `sudo scripts/lab_up.sh`
+- Сценарии/PCAP: `sudo PCAP_DIR=pcaps scripts/lab_scenarios.sh`  
+  baseline (HTTP без VPN), openvpn_udp (TLS туннель с keepalive), variation (netem+MTU+TTL)
+- Остановить: `sudo scripts/lab_down.sh`
+- Live демо: одна консоль `sudo scripts/live_run.sh` (sensor+metrics), другая `sudo scripts/live_traffic.sh` (генерирует baseline+VPN трафик).
 
-## Важное про точку наблюдения
-Детект работает, только если видно внешний туннель (client -> VPN server). Если PCAP снят внутри туннеля, эвристики L3/L4 не сработают. Проверьте PCAP перед анализом:
-```bash
-vpn-detector pcap summary --pcap sample.pcap --config config.sample.yaml
-vpn-detector analyze --pcap sample.pcap --config config.sample.yaml --out results.jsonl
-```
-Ищите двунаправленные UDP flow длительностью >20s, с малыми пакетами и регулярностью (outer OpenVPN/DTLS/DoH/QUIC).
-
-## Лабораторный стенд (network namespaces)
-Скрипты в `scripts/` (требуется root):
-1) Поднять стенд:
-```bash
-sudo scripts/lab_up.sh
-```
-Топология: `ns_client -> ns_r1(sensor) -> ns_r2 -> ns_inet/ns_vpn`. В `ns_inet` стартует `python3 -m http.server 8080`.
-
-2) Сценарии и генерация PCAP:
-```bash
-sudo PCAP_DIR=pcaps scripts/lab_scenarios.sh
-```
-Создаёт PCAPы:
-- `baseline.pcap` — обычный curl без VPN.
-- `openvpn_udp.pcap` — static-key OpenVPN (если установлен openvpn).
-- `variation.pcap` — с netem (delay/loss/reorder), уменьшенным MTU и TTL.
-
-3) Остановка:
-```bash
-sudo scripts/lab_down.sh
-```
-
-### Сбор датасета и eval
-```bash
-PCAP_DIR=pcaps scripts/lab_scenarios.sh
-cat > testdata/dataset.jsonl <<'EOF'
-{"label":"nonvpn","pcap":"pcaps/baseline.pcap"}
-{"label":"vpn","pcap":"pcaps/openvpn_udp.pcap"}
-{"label":"tunnel","pcap":"pcaps/variation.pcap"}
-EOF
-./vpn-detector eval --dataset testdata/dataset.jsonl --config config.sample.yaml --json
-```
-
-### Offline анализ PCAP
-```bash
-./vpn-detector analyze --pcap pcaps/baseline.pcap --out results.jsonl --config config.sample.yaml
-```
-
-### Live capture
-```bash
-sudo ./vpn-detector live --config config.sample.yaml --out live.jsonl
-# метрики
-curl http://localhost:9102/metrics
-```
-
-## Минимальный DPI
-По умолчанию выключен (`minimal_dpi: false`). Если включить, добавится `known_quic_exclusion` (UDP/443 long-header) для снижения FP на QUIC. Для OpenVPN UDP можно дополнительно включить `minimal_dpi_openvpn: true`, тогда будет использоваться безопасная сигнатура первых байт (`openvpn_udp_signature_hit`, вес настраивается).
-
-## Активные пробы (LAB_ACTIVE_PROBES)
-`probing.enabled: true` включает редкие `ping` (rate-limit и `max_per_target`) для сигнала `active_probe_rtt`. Использовать только в контролируемой лаборатории; по умолчанию выключено.
+## Docker / Makefile
+- Собрать образ: `make docker-build` (image `vpn-detector:lab`).
+- Шелл в контейнере с кодом из хоста: `make docker-shell` (alias `make run`).
+- Лабы через контейнер: `make lab-up`, `make lab-scenarios`, `make lab-down`.
+- Лабы внутри контейнера: `make lab-up-local`, `make lab-scenarios-local`, `make lab-down-local`.
 
 ## Тесты
 ```bash
 GOCACHE=$(pwd)/.gocache go test ./...
 ```
-Покрывают парсинг пакетов (TTL/MSS/options/fragment), срабатывание сигналов и scoring.
 
-## Формат JSONL вывода
-Каждая строка — `Verdict`:
+## JSONL вывод
+Каждая строка — verdict по flow:
 ```json
 {
   "flow":{"a":{"ip":"10.10.0.2","port":12345},"b":{"ip":"10.30.0.2","port":80},"proto":"TCP"},
   "score":5.1,
   "verdict":"VPN_LIKELY",
-  "suspicious_threshold":2.0,
-  "likely_threshold":3.5,
-  "signals":[{"name":"ttl_initial_guess","value":20,"weight":1,"points":1,"evidence":"initial:60"}, ...],
-  "direction_stats":{"AtoB":{"packets":15,"bytes":1200,"small_packets":5},"BtoA":{"packets":12,"bytes":900,"small_packets":4}},
+  "signals":[{"name":"ttl_initial_guess","points":1,"evidence":"initial:60"}],
+  "direction_stats":{"AtoB":{"packets":15,"bytes":1200},"BtoA":{"packets":12,"bytes":900}},
   "first_seen":"2024-01-01T00:00:00Z",
   "last_seen":"2024-01-01T00:00:02Z",
   "packet_count":30

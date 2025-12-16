@@ -51,23 +51,16 @@ func (r *AnalyzerRunner) AnalyzePCAP(ctx context.Context, path string) error {
 		errCh <- sensor.StreamPCAP(ctx, path, obsCh)
 	}()
 
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case err := <-errCh:
-			if err != nil {
-				r.metrics.IncError("pcap")
-				return err
-			}
-			// end of stream
-			r.flushAll()
-			r.flushBuffer()
-			return nil
-		case obs := <-obsCh:
-			r.handleObservation(obs)
-		}
+	for obs := range obsCh {
+		r.handleObservation(obs)
 	}
+	if err := <-errCh; err != nil {
+		r.metrics.IncError("pcap")
+		return err
+	}
+	r.flushAll()
+	r.flushBuffer()
+	return nil
 }
 
 // AnalyzeLive processes live capture.

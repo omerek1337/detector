@@ -18,6 +18,7 @@ func StreamPCAP(ctx context.Context, path string, obsCh chan<- model.Observation
 		return fmt.Errorf("open pcap: %w", err)
 	}
 	defer handle.Close()
+	defer close(obsCh)
 	src := gopacket.NewPacketSource(handle, handle.LinkType())
 	for {
 		select {
@@ -41,6 +42,7 @@ func StreamLive(ctx context.Context, iface string, snaplen int, bpf string, obsC
 		return fmt.Errorf("open live: %w", err)
 	}
 	defer handle.Close()
+	defer close(obsCh)
 	if bpf != "" {
 		if err := handle.SetBPFFilter(bpf); err != nil {
 			return fmt.Errorf("set bpf: %w", err)
